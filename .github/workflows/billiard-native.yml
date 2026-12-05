@@ -51,8 +51,10 @@ jobs:
           readelf="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           for object in build/android/${{ matrix.abi }}/*.o; do
             test -s "$object"
-            "$readelf" -h "$object" | grep -q 'Class:'
-            "$readelf" -h "$object" | grep -q 'Machine:'
+            # Read the complete header before grep can close its input early.
+            header=$("$readelf" -h "$object")
+            grep -q 'Class:' <<< "$header"
+            grep -q 'Machine:' <<< "$header"
           done
           sha256sum build/android/${{ matrix.abi }}/*.o > build/android/${{ matrix.abi }}/objects.sha256
           printf 'c_compiler\tick\nick_source\tc61e448251744a2f40ad743ebef1a027bdcd2f9d\nabi\t${{ matrix.abi }}\nndk_role\theaders-linker-only\n' > build/android/${{ matrix.abi }}/compiler.tsv
