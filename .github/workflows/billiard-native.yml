@@ -1,7 +1,7 @@
 name: Billiard ICK-only Android objects and native linking
 on:
   push:
-    branches: [main, feat/rectangle-core]
+    branches: [billiard, feat/rectangle-core]
   pull_request:
 permissions:
   contents: read
