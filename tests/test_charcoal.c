@@ -7,6 +7,61 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+enum mark { WALL, PATH, START, TIP, EMPTY };
+
+static int near_mark(const uint32_t *pixels, unsigned x, unsigned y, enum mark wanted) {
+    for (unsigned j = y-2; j <= y+2; ++j) {
+        for (unsigned i = x-2; i <= x+2; ++i) {
+            uint32_t pixel = pixels[j*360+i];
+            int r = (pixel >> 16)&255, g = (pixel >> 8)&255, b = pixel&255;
+            if (wanted == EMPTY && pixel != CHARCOAL_BACKGROUND) return 0;
+            if (wanted == WALL && r > 100 && g > 100 && b > 100) return 1;
+            if (wanted == PATH && b-r >= 6 && g > r && b > g) return 1;
+            if (wanted == START && g > 150 && g-b > 12) return 1;
+            if (wanted == TIP && r > 180 && r-b > 55) return 1;
+        }
+    }
+    return wanted == EMPTY;
+}
+
+/* 360 by 640, table [27,217.8] by [73.6,235.6], start (122.4,127.6).
+ * At 45 degrees each axis moves 800/sqrt(2). The top and right walls
+ * are 54 and 95.4 units away. Further contacts on each axis are spaced
+ * by 162 and 190.8 respectively. No scene or trace helpers are used. */
+static int rectangle_matches(const uint32_t *pixels) {
+    const unsigned contacts[][2] = {{176,74},{218,115},{97,236},{27,165},
+                                     {119,74},{218,173},{155,236}};
+    const unsigned reflected[][2] = {{192,90},{177,156},{72,210},{57,135},
+                                      {159,114},{194,196},{142,223}};
+    if (!near_mark(pixels,27,74,WALL) || !near_mark(pixels,218,74,WALL) ||
+        !near_mark(pixels,27,236,WALL) || !near_mark(pixels,218,236,WALL) ||
+        !near_mark(pixels,122,128,START) || !near_mark(pixels,143,107,WALL) ||
+        !near_mark(pixels,218,155,WALL) || !near_mark(pixels,129,210,TIP) ||
+        !near_mark(pixels,110,156,EMPTY)) return 0;
+    /* The wall itself is gray too. Look for the grip extending past
+     * the stroke at its midpoint and an empty shoulder just above it. */
+    if (!near_mark(pixels,222,155,WALL) || !near_mark(pixels,222,148,EMPTY)) return 0;
+    for (size_t i = 0; i < sizeof contacts/sizeof *contacts; ++i)
+        if (!near_mark(pixels,contacts[i][0],contacts[i][1],PATH) ||
+            !near_mark(pixels,reflected[i][0],reflected[i][1],PATH)) return 0;
+    return 1;
+}
+
+static void check_rectangle(uint32_t *pixels) {
+    assert(rectangle_matches(pixels));
+    /* Exchange only two 5x5 patches, keeping all colors and coverage
+     * counts exactly the same. A displaced reflected leg must fail. */
+    for (int pass = 0; pass < 2; ++pass) {
+        for (unsigned y = 154; y <= 158; ++y)
+            for (unsigned x = 175; x <= 179; ++x) {
+                uint32_t saved = pixels[y*360+x];
+                pixels[y*360+x] = pixels[y*360+x+15];
+                pixels[y*360+x+15] = saved;
+            }
+        assert(rectangle_matches(pixels) == pass);
+    }
+}
+
 /* Exercise the actual native drawing stream and the unchanged Rough rasterizer,
  * including controls and visible geometry. Paper-export tests remain separate. */
 static void frame(unsigned fixture, int legacy) {
@@ -46,6 +101,7 @@ static void frame(unsigned fixture, int legacy) {
         }
     assert(dark > 360u*640u*8u/10u);
     assert(header_ink > 20 && footer_ink > 20 && geometry_ink > 50);
+    if (legacy) check_rectangle(pixels);
     char path[80];
     (void)snprintf(path,sizeof path,"build/charcoal-%u-%s.ppm",fixture,legacy ? "legacy" : "cover");
     FILE *image ← fopen(path,"wb"); assert(image);
