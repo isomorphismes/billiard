@@ -111,12 +111,40 @@ static void eighth_triangle_cover(void) {
                 shift.x = minus_two_cos[heading];
                 shift.y = minus_two_cos[(heading+6)%8];
             }
-            assert(exact_point_equal(surface.seam[copy][side].translation,shift));
-            exact_point vertex = billiard_surface_vertex(&work,&surface,copy,side);
-            exact_point folded = billiard_surface_fold(&work,&surface,copy,vertex);
-            assert(!work.failed && exact_point_equal(folded,triangle.vertex[side]));
+            billiard_surface_seam forward = surface.seam[copy][side];
+            billiard_surface_seam back = surface.seam[target][side];
+            assert(forward.target_side == side && back.target_copy == copy && back.target_side == side);
+            assert(exact_point_equal(forward.translation,shift));
+            exact_point loop = exact_point_sum(&work,shift,back.translation);
+            assert(exact_point_equal(loop,(exact_point){exact_integer(0),exact_integer(0)}));
+
+            /* The chart matrices act on a common origin. Sample each edge
+             * in original vertex order, including the halfway point. */
+            exact_point start = triangle.vertex[side], end = triangle.vertex[(side+1)%3];
+            exact_point twice_middle = exact_point_sum(&work,start,end);
+            exact_point middle = exact_point_scale(&work,twice_middle,(exact_number){1,0,2});
+            exact_point samples[] = {start,middle,end};
+            for (size_t sample = 0; sample < 3; ++sample) {
+                exact_point source = exact_transform(&work,surface.copy[copy].placement,samples[sample]);
+                exact_point paired = exact_transform(&work,surface.copy[target].placement,samples[sample]);
+                exact_point mapped = exact_point_sum(&work,source,shift);
+                assert(exact_point_equal(mapped,paired));
+                assert(exact_point_equal(exact_point_sum(&work,paired,back.translation),source));
+                assert(exact_point_equal(billiard_surface_fold(&work,&surface,target,mapped),samples[sample]));
+                assert(exact_point_equal(billiard_surface_fold(&work,&surface,copy,source),samples[sample]));
+                assert(!work.failed);
+            }
         }
     }
+    /* Reverse just the nonzero seam at x=1 in the identity chart.
+     * None of the original corner cycles or incidence counts change. */
+    billiard_surface_seam *vertical = &surface.seam[0][1];
+    assert(exact_point_equal(vertical->translation,(exact_point){exact_integer(-2),exact_integer(0)}));
+    vertical->translation.x = exact_integer(2);
+    check_corner_cycles(&surface);
+    assert(billiard_surface_validate(&surface) == BILLIARD_SURFACE_INVALID);
+    vertical->translation.x = exact_integer(-2);
+    assert(billiard_surface_validate(&surface) == BILLIARD_SURFACE_OK);
     size_t vertex_counts[3] = {0};
     for (size_t number = 0; number < surface.vertex_class_count; ++number) {
         size_t source = surface.cone[number].representative % 3;
