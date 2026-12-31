@@ -1,4 +1,5 @@
 #include "flow.h"
+#include "periods.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -149,28 +150,98 @@ static void eighth_flow_control(void) {
     puts("pi/8 genus-two cover: four analytic seam events, regular continuation, singular stop PASS");
 }
 
-static void radical_width_return(void) {
+/* A horizontal ray starts half a unit from the left wall. In developed
+ * coordinates its two contacts must be at w and 2w. Orient the period
+ * chain along the ray, since a basis cycle can run the other way. */
+enum replay_result { MATCH, WRONG_FIELD, WRONG_CROSSING, WRONG_CHAIN, WRONG_HOLONOMY };
+
+static enum replay_result replay_return(enum billiard_polygon_field field,
+    const billiard_flow_event events[3], const billiard_period_ledger *ledger,
+    size_t cycle, const int32_t coefficients[BILLIARD_PERIOD_MAX_EDGES]) {
+    if (ledger->field != field) return WRONG_FIELD;
+    exact_work work = {.field=field};
+    exact_point half = {fraction(1,2),fraction(1,2)};
+    exact_point expected = {{0,2,1},{0,0,1}};
+    exact_point previous = half;
+    exact_point sum = integral(0,0);
+    for (size_t step = 0; step < 3; ++step) {
+        const billiard_flow_event *event = &events[step];
+        if (event->field != field) return WRONG_FIELD;
+        const exact_number x[3] = {{0,1,1},{0,2,1},{1,4,2}};
+        if (event->kind != (step < 2 ? BILLIARD_FLOW_EDGE : BILLIARD_FLOW_PERIODIC) ||
+            event->side != (step == 0 ? 1u : step == 1 ? 3u : SIZE_MAX) ||
+            event->from_copy != (step == 1 ? events[0].to_copy : 0) ||
+            (step == 0 ? event->to_copy == 0 : event->to_copy != 0) ||
+            !exact_point_equal(event->developed_start,previous) ||
+            !exact_point_equal(event->developed_end,(exact_point){x[step],half.y}) ||
+            !exact_point_equal(event->global_direction,integral(1,0))) return WRONG_CROSSING;
+        exact_point delta = exact_point_difference(&work,event->developed_end,event->developed_start);
+        sum = exact_point_sum(&work,sum,delta);
+        previous = event->developed_end;
+    }
+    if (work.failed || !exact_point_equal(sum,expected)) return WRONG_CROSSING;
+    exact_point basis = ledger->period[cycle].value;
+    int sign = exact_order(&work,basis.x,exact_integer(0));
+    if (!sign || !exact_point_equal(exact_point_scale(&work,basis,exact_integer(sign)),sum))
+        return WRONG_HOLONOMY;
+    int boundary[BILLIARD_SURFACE_MAX_CORNERS] = {0};
+    exact_point chain = integral(0,0);
+    for (size_t i=0; i<ledger->edge_count; ++i) {
+        const billiard_period_edge *edge = &ledger->edge[i];
+        int count = sign * coefficients[i];
+        boundary[edge->start_vertex] -= count;
+        boundary[edge->end_vertex] += count;
+        exact_point segment = exact_point_scale(&work,edge->holonomy,exact_integer(count));
+        chain = exact_point_sum(&work,chain,segment);
+    }
+    for (size_t i=0; i<ledger->vertex_count; ++i)
+        if (boundary[i]) return WRONG_CHAIN;
+    return !work.failed && exact_point_equal(chain,sum) ? MATCH : WRONG_CHAIN;
+}
+
+static void radical_width_return(enum billiard_polygon_field field) {
     billiard_polygon rectangle;
     billiard_surface surface;
     assert(billiard_polygon_fixture(BILLIARD_SQUARE,&rectangle) == BILLIARD_POLYGON_OK);
-    rectangle.field = BILLIARD_SQRT2_EIGHTHS;
+    rectangle.field = field;
     rectangle.vertex[1].x = rectangle.vertex[2].x = (exact_number){0,1,1};
     assert(billiard_surface_unfold(&rectangle,&surface) == BILLIARD_SURFACE_OK);
     exact_point start = {fraction(1,2),fraction(1,2)};
     billiard_flow flow;
-    billiard_flow_event event;
-    assert(billiard_flow_begin(&surface,0,start,integral(1,0),exact_integer(3),4,&flow) == BILLIARD_FLOW_OK);
-    assert(billiard_flow_next(&surface,&flow,&event) == BILLIARD_FLOW_EDGE);
-    assert(billiard_flow_next(&surface,&flow,&event) == BILLIARD_FLOW_EDGE);
-    assert(billiard_flow_next(&surface,&flow,&event) == BILLIARD_FLOW_PERIODIC);
-    assert(flow.copy == 0 && flow.crossings == 2 && exact_point_equal(event.folded_end,start));
+    billiard_flow_event events[3];
+    assert(billiard_flow_begin(&surface,0,start,integral(1,0),exact_integer(4),4,&flow) == BILLIARD_FLOW_OK);
+    assert(billiard_flow_next(&surface,&flow,&events[0]) == BILLIARD_FLOW_EDGE);
+    assert(billiard_flow_next(&surface,&flow,&events[1]) == BILLIARD_FLOW_EDGE);
+    assert(billiard_flow_next(&surface,&flow,&events[2]) == BILLIARD_FLOW_PERIODIC);
+    assert(flow.copy == 0 && flow.crossings == 2 && exact_point_equal(events[2].folded_end,start));
     assert(billiard_exact_equal(flow.parameter,(exact_number){0,2,1}));
-    puts("sqrt(2)-wide rectangle: exact first return at 2*sqrt(2) PASS");
+
+    billiard_period_ledger ledger;
+    assert(billiard_periods(&surface,&ledger) == BILLIARD_PERIOD_OK);
+    assert(ledger.absolute_count == 2);
+    size_t cycle = billiard_exact_equal(ledger.period[0].value.y,exact_integer(0)) ? 0 : 1;
+    int32_t coefficients[BILLIARD_PERIOD_MAX_EDGES];
+    assert(billiard_period_chain(&ledger,cycle,coefficients) == BILLIARD_PERIOD_OK);
+    assert(replay_return(field,events,&ledger,cycle,coefficients) == MATCH);
+    events[1].field = field == BILLIARD_SQRT2_EIGHTHS ? BILLIARD_SQRT3_TWELFTHS : BILLIARD_SQRT2_EIGHTHS;
+    assert(replay_return(field,events,&ledger,cycle,coefficients) == WRONG_FIELD);
+    events[1].field = field;
+    events[1].side = 1;
+    assert(replay_return(field,events,&ledger,cycle,coefficients) == WRONG_CROSSING);
+    events[1].side = 3;
+    ++coefficients[ledger.period[cycle].witness];
+    assert(replay_return(field,events,&ledger,cycle,coefficients) == WRONG_CHAIN);
+    --coefficients[ledger.period[cycle].witness];
+    ledger.period[cycle].value.x = exact_integer(2);
+    assert(replay_return(field,events,&ledger,cycle,coefficients) == WRONG_HOLONOMY);
+    printf("sqrt(%d)-wide rectangle: exact contacts, first return and period chain PASS\n",
+           field == BILLIARD_SQRT2_EIGHTHS ? 2 : 3);
 }
 
 int main(void) {
     eighth_flow_control();
-    radical_width_return();
+    radical_width_return(BILLIARD_SQRT2_EIGHTHS);
+    radical_width_return(BILLIARD_SQRT3_TWELFTHS);
     exact_point square_start = {fraction(1,2),fraction(1,3)};
     periodic_control(BILLIARD_SQUARE,square_start,integral(1,0),2,1,1,0);
     periodic_control(BILLIARD_SQUARE,square_start,integral(2,1),2,1,1,0);
